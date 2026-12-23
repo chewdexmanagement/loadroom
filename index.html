@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Load Room</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{--bg:#eceff0;--card:#fff;--ink:#14201a;--mut:#566159;--line:#d2d9d4;--sign:#0b5d3b;--onsign:#fff;--amb:#a35f00;--bad:#b3261e;--ok:#1d6b3a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1614;--card:#18211e;--ink:#e8eeea;--mut:#98a69e;--line:#2a3832;--sign:#7fd4a6;--onsign:#0f1614;--amb:#f0b24a;--bad:#ff8f86;--ok:#6fd392}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.wrap{max-width:1000px;margin:0 auto;padding:14px}.narrow{max-width:480px}
+h1{font-size:25px;line-height:1.15;margin:0 0 8px}h2{font-size:17px;margin:0 0 8px}h3{font-size:15px;margin:14px 0 6px}
+.mut{color:var(--mut);font-size:14px}.c{text-align:center;padding:40px 16px}
+input,select,textarea{width:100%;min-height:48px;padding:11px;margin:0 0 10px;border:2px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink);font:inherit}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 16px;border-radius:4px;border:2px solid var(--sign);background:var(--sign);color:var(--onsign);font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
+button.ghost{background:transparent;color:var(--sign)}button.big{width:100%;min-height:60px;font-size:18px;margin-bottom:10px}
+:focus-visible{outline:3px solid var(--amb);outline-offset:2px}
+.bar{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--sign);color:var(--onsign)}
+.bar button{min-height:36px;background:transparent;color:inherit;border-color:currentColor;font-weight:500}
+.grid{display:grid;grid-template-columns:290px 1fr;gap:14px}@media(max-width:800px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:14px;margin-bottom:14px}
+.load{padding:10px;border:1px solid var(--line);border-left:6px solid var(--line);border-radius:4px;margin-bottom:8px;cursor:pointer}
+.load.sel{border-color:var(--sign)}.load.active{border-left-color:var(--sign)}.load.completed{border-left-color:var(--mut)}
+.tag{font-size:13px;padding:2px 8px;border:1px solid var(--line);border-radius:10px;color:var(--mut)}
+.sign{border:3px solid var(--card);outline:3px solid var(--sign);background:var(--sign);color:var(--onsign);border-radius:6px;padding:10px 14px;margin:10px 3px}
+.sign.amber{background:var(--amb);outline-color:var(--amb);color:#fff}.sign.bad{background:var(--bad);outline-color:var(--bad);color:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row>*{flex:1}
+.link{font-size:12px;word-break:break-all;background:var(--bg);padding:6px;border-radius:4px;margin:4px 0}
+#map{height:320px;border:1px solid var(--line);border-radius:4px}
+.tl{list-style:none;padding:0;margin:0}.tl li{padding:6px 0;border-bottom:1px solid var(--line)}
+</style></head><body><main id="app"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const URL_='https://bgvojejwmujendjusyvz.supabase.co',KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJndm9qZWp3bXVqZW5kanVzeXZ6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4ODEwMDEsImV4cCI6MjExMzQ1NzAwMX0.H6Zc3ym8Sb8YvS4JpFMd3zXvSomFvyXhDi963uM0NMs';
+const db=supabase.createClient(URL_,KEY),app=document.getElementById('app'),$=id=>document.getElementById(id);
+const h=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const tm=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+const ago=t=>{const m=Math.round((Date.now()-new Date(t))/6e4);return m<1?'just now':m<60?m+' min ago':Math.round(m/60)+' h ago'};
+const dist=(a,b)=>{const r=x=>x*Math.PI/180,dl=r(b.lat-a.lat),dg=r(b.lng-a.lng),q=Math.sin(dl/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dg/2)**2;return 12742000*Math.asin(Math.sqrt(q))};
+const base=()=>location.origin+location.pathname,NM={started:'Driver started load',rest_on:'Driver resting',rest_off:'Back on the road',delay:'Delay reported',issue:'Issue reported',completed:'Load completed',arrived:'Arrived at stop',departed:'Loaded and departed'};
+let stop=()=>{},uid=null;
+const tile=m=>L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'&copy; OpenStreetMap contributors'}).addTo(m);
+async function boot(){stop();stop=()=>{};const m=location.hash.match(/^#\/([dkt])\/(\w+)/);
+ if(m)return({d:driver,k:carrier,t:track})[m[1]](m[2]);
+ const{data:{session}}=await db.auth.getSession();if(!session)return signin();
+ const{data:b}=await db.from('fr_brokers').select('*').eq('owner_id',session.user.id).maybeSingle();b?broker(b):setup(session.user)}
+db.auth.onAuthStateChange((_e,s)=>{const id=s?.user?.id||null;if(id!==uid){uid=id;if(location.hash.includes('access_token'))history.replaceState(null,'',location.pathname);boot()}});
+addEventListener('hashchange',boot);boot();
+
+function signin(){app.innerHTML=`<div class="wrap narrow"><h1>Load Room</h1><p class="mut">Know about delays before your customer calls. Enter your email and we send you a sign-in link. No password.</p>
+ <input id="em" type="email" placeholder="you@brokerage.com" autocomplete="email"><button class="big" id="go">Email me a sign-in link</button><p id="msg" class="mut"></p></div>`;
+ $('go').onclick=async()=>{const email=$('em').value.trim();if(!email)return;const{error}=await db.auth.signInWithOtp({email,options:{emailRedirectTo:base()}});$('msg').textContent=error?error.message:'Check your email and tap the link.'}}
+function setup(u){app.innerHTML=`<div class="wrap narrow"><h1>Set up in 10 seconds</h1><input id="nm" placeholder="Brokerage name" maxlength="80"><button class="big" id="sv">Continue</button></div>`;
+ $('sv').onclick=async()=>{const name=$('nm').value.trim();if(!name)return $('nm').focus();const{error}=await db.from('fr_brokers').insert({owner_id:u.id,name});error?alert(error.message):boot()}}
+
+/* Alert rule: stopped 30+ min. Overnight or driver-confirmed rest is never an alert. */
+function dwell(p){if(p.length<2)return 0;const l=p[p.length-1];let i=p.length-1;while(i>0&&dist(p[i-1],l)<150)i--;return Math.round((new Date(l.at)-new Date(p[i].at))/6e4)}
+function alertFor(p,ev,ld){if(ld.status!=='active')return null;const m=dwell(p);if(m<30)return null;
+ const r=ev.filter(e=>e.kind==='rest_on'||e.kind==='rest_off').pop(),hr=new Date(p[p.length-1].at).getHours();
+ if(r&&r.kind==='rest_on')return{c:'',t:`Driver is resting (confirmed). Stopped ${m} min. No alert.`};
+ if(hr>=22||hr<6)return{c:'',t:`Likely resting overnight (inferred). Stopped ${m} min. No alert.`};
+ return{c:m>=90?'bad':'amber',t:`Stopped ${m} min. Possible dwell or detention. Not yet confirmed.`}}
+
+async function broker(b){let sel=null,map,lay,ch,tmr;
+ app.innerHTML=`<div class="bar"><b>${h(b.name)}</b><button id="so">Sign out</button></div><div class="wrap"><div class="grid"><div>
+ <div class="card"><h2>New load</h2><form id="nf"><input name="ref" placeholder="Load # shown to others (e.g. 402)" required><input name="internal_name" placeholder="Internal name (only you see it)">
+ <input name="origin" placeholder="Pickup city"><input name="destination" placeholder="Delivery city"><button class="big">Create load</button></form></div>
+ <div class="card"><h2>Loads</h2><div id="list"></div></div></div><div id="det"><div class="card mut">Create or select a load.</div></div></div></div>`;
+ $('so').onclick=()=>db.auth.signOut();
+ const load=async()=>{const{data}=await db.from('fr_loads').select('*').eq('broker_id',b.id).order('created_at',{ascending:false});
+  $('list').innerHTML=(data||[]).map(l=>`<div class="load ${l.status} ${sel?.id===l.id?'sel':''}" data-id="${l.id}"><b>#${h(l.ref)}</b> <span class="tag">${l.status}</span><div class="mut">${h(l.internal_name||'')}</div></div>`).join('')||'<span class="mut">No loads yet.</span>';
+  document.querySelectorAll('.load').forEach(el=>el.onclick=()=>pick(data.find(x=>x.id===el.dataset.id)));return data};
+ $('nf').onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));v.broker_id=b.id;
+  const{data,error}=await db.from('fr_loads').insert(v).select().single();if(error)return alert(error.message);e.target.reset();await load();pick(data)};
+ async function pick(l){sel=l;await load();const k=t=>`${base()}#/${t}`;
+  $('det').innerHTML=`<div class="card"><h2>#${h(l.ref)} ${h(l.internal_name||'')}</h2><div class="mut">${h(l.origin||'')} to ${h(l.destination||'')}</div>
+  <h3>Links to send</h3><div>Carrier dispatcher (assigns the driver, number stays hidden from you)</div><div class="link">${k('k/'+l.dispatch_token)}</div>
+  <div>Shipper and receiver (live tracking, no login)</div><div class="link">${k('t/'+l.track_token)}</div>
+  <div class="row"><button class="ghost" id="c1">Copy carrier link</button><button class="ghost" id="c2">Copy shipper link</button><button class="ghost" id="sim">Simulate journey (demo)</button></div></div>
+  <div class="card"><div id="al"></div><div id="map"></div><div class="mut" id="upd"></div><div class="row"><button class="ghost" id="note">Copy status note for my TMS</button></div></div>
+  <div class="card"><h2>Timeline</h2><ul class="tl" id="tl"></ul></div>`;
+  $('c1').onclick=()=>navigator.clipboard.writeText(k('k/'+l.dispatch_token));$('c2').onclick=()=>navigator.clipboard.writeText(k('t/'+l.track_token));$('sim').onclick=()=>sim(l);
+  map=L.map('map').setView([36,-90],4);tile(map);lay=L.layerGroup().addTo(map);await refresh(true);
+  ch&&db.removeChannel(ch);ch=db.channel('l'+l.id).on('postgres_changes',{event:'*',schema:'public'},()=>refresh()).subscribe();clearInterval(tmr);tmr=setInterval(refresh,15000)}
+ async function refresh(fit){if(!sel||!$('map'))return;
+  const{data:l}=await db.from('fr_loads').select('*').eq('id',sel.id).single();sel=l;
+  const{data:p}=await db.from('fr_points').select('*').eq('load_id',l.id).order('at').limit(3000);
+  const{data:e}=await db.from('fr_events').select('*').eq('load_id',l.id).order('at',{ascending:false});
+  lay.clearLayers();
+  if(p.length){const ll=p.map(x=>[x.lat,x.lng]),z=p[p.length-1];L.polyline(ll,{color:'#0b5d3b',weight:4}).addTo(lay);L.circleMarker(ll[ll.length-1],{radius:8,color:'#a35f00',fillOpacity:.9}).addTo(lay);
+   if(fit)map.fitBounds(ll,{padding:[30,30]});$('upd').textContent=`Last update ${ago(z.at)}. ${z.source==='simulated'?'SIMULATED DATA':'Browser tracking: screen must stay on.'}`}
+  else $('upd').textContent='No location yet. Waiting for the driver to tap Start.';
+  const a=alertFor(p,[...e].reverse(),l);$('al').innerHTML=a?`<div class="sign ${a.c}"><b>${a.t}</b></div>`:'';
+  $('tl').innerHTML=e.map(x=>`<li><b>${tm(x.at)}</b> ${NM[x.kind]||x.kind}${x.detail?': '+h(x.detail):''} <span class="tag">${x.label}</span></li>`).join('')||'<li class="mut">No events yet.</li>';
+  $('note').onclick=()=>navigator.clipboard.writeText(`Load ${l.ref} | ${l.status}${l.started_at?' | Started '+tm(l.started_at):''}${l.completed_at?' | Delivered '+tm(l.completed_at):''} | Longest current stop ${dwell(p)} min | Tracking: browser`)}
+ async function sim(l){const n=Date.now(),A=[32.1274,-81.1495],B=[33.749,-84.388],ps=[],T=m=>new Date(n-m*6e4).toISOString();
+  for(let i=0;i<20;i++){const f=i/19;ps.push({load_id:l.id,source:'simulated',lat:A[0]+(B[0]-A[0])*f,lng:A[1]+(B[1]-A[1])*f,at:T(150-i*2)})}
+  for(let k=0;k<12;k++)ps.push({load_id:l.id,source:'simulated',lat:B[0]+(k%3)*1e-4,lng:B[1]+(k%2)*1e-4,at:T(110-k*10)});
+  await db.from('fr_points').insert(ps);
+  await db.from('fr_events').insert([{load_id:l.id,kind:'started',label:'simulated',at:T(150)},{load_id:l.id,kind:'arrived',label:'simulated',detail:'Geofence at delivery',at:T(110)}]);
+  await db.from('fr_loads').update({status:'active',started_at:T(150)}).eq('id',l.id);refresh(true)}
+ stop=()=>{ch&&db.removeChannel(ch);clearInterval(tmr)};load()}
+
+async function driver(tok){let w,wl,last=0,rest=false;const rpc=(kind,detail,p)=>db.rpc('fr_driver_act',{p_token:tok,p_kind:kind,p_detail:detail||null,...(p||{})});
+ const{data:ld}=await db.rpc('fr_driver_get',{p_token:tok});if(!ld){app.innerHTML='<div class="c">This link is not valid.</div>';return}
+ const off=()=>{w!=null&&navigator.geolocation.clearWatch(w);wl&&wl.release().catch(()=>{});w=null};stop=off;
+ function view(){if(ld.status==='completed'){app.innerHTML=`<div class="wrap narrow"><div class="card c"><h2>Tracking off</h2><p>Tracked ${tm(ld.started_at)} to ${tm(ld.completed_at)} for Load #${h(ld.ref)}. Nothing is collected now.</p></div></div>`;return}
+  const on=ld.status==='active';app.innerHTML=`<div class="wrap narrow"><div class="card"><h2>Load #${h(ld.ref)}</h2><div class="mut">${h(ld.origin||'')} to ${h(ld.destination||'')}</div>
+  ${on?`<div class="sign" id="st"><b>Tracking Load #${h(ld.ref)} only</b></div><button class="big" id="rs">Resting</button><button class="big ghost" id="dl">Delay</button><div id="ch"></div><button class="big" id="dn">Done: delivered</button>`
+  :`<p>When you tap Start, your location is shared for this load only, until you tap Done. No account needed.</p><button class="big" id="go">Start</button>`}
+  <p class="mut">Browser mode: keep this page open with the screen on. The app (coming) tracks with the screen locked.</p><p class="mut" id="msg"></p></div></div>`;
+  if(!on)$('go').onclick=async()=>{if(!navigator.geolocation)return $('msg').textContent='This browser cannot share location.';await rpc('start');ld.status='active';ld.started_at=new Date().toISOString();view()};
+  else{try{navigator.wakeLock.request('screen').then(x=>wl=x)}catch(e){}
+   w=navigator.geolocation.watchPosition(p=>{if(rest||Date.now()-last<10000)return;last=Date.now();rpc('point',null,{p_lat:p.coords.latitude,p_lng:p.coords.longitude,p_acc:p.coords.accuracy,p_speed:p.coords.speed})},
+    e=>{$('msg')&&($('msg').textContent='Location unavailable: '+e.message+'. Allow location for this site.')},{enableHighAccuracy:true,maximumAge:5000,timeout:30000});
+   $('rs').onclick=async()=>{rest=!rest;await rpc(rest?'rest_on':'rest_off');$('rs').textContent=rest?'Back on the road':'Resting';$('st').innerHTML=rest?'<b>Resting. Location paused.</b>':`<b>Tracking Load #${h(ld.ref)} only</b>`};
+   $('dl').onclick=()=>{$('ch').innerHTML='<div class="mut">What is holding things up?</div><div class="row">'+['Dock not ready','Waiting for door','Paperwork','Breakdown','Traffic','Other'].map(r=>`<button class="ghost" data-r="${r}">${r}</button>`).join('')+'</div>';
+    $('ch').querySelectorAll('button').forEach(b=>b.onclick=async()=>{await rpc('delay',b.dataset.r);$('ch').innerHTML='<div class="mut">Sent. Thanks.</div>'})};
+   $('dn').onclick=async()=>{off();await rpc('complete');ld.status='completed';ld.completed_at=new Date().toISOString();view()}}}
+ view()}
+
+async function carrier(tok){const paint=async()=>{const{data:d}=await db.rpc('fr_dispatch_get',{p_token:tok});if(!d){app.innerHTML='<div class="c">This link is not valid.</div>';return}
+  const dl=d.driver_token?`${base()}#/d/${d.driver_token}`:'';
+  app.innerHTML=`<div class="wrap narrow"><h1>Load #${h(d.ref)}</h1><div class="mut">${h(d.origin||'')} to ${h(d.destination||'')}. Status: ${h(d.status)}${d.last_at?', last location '+ago(d.last_at):''}</div>
+  <div class="card"><h2>${d.driver_token?'Driver assigned (...'+h(d.driver_tail)+')':'Assign your driver'}</h2>
+  <p class="mut">The driver's number is private. The broker never sees it.</p>
+  ${d.driver_token?`<div>Driver link (in the live version this is texted to the driver)</div><div class="link">${h(dl)}</div><button class="ghost" id="cp">Copy driver link</button>`
+  :`<input id="ph" type="tel" placeholder="Driver mobile number"><button class="big" id="as">Create driver link</button>`}<p class="mut" id="msg"></p></div>
+  <div class="card"><h2>Progress</h2><ul class="tl">${(d.events||[]).map(e=>`<li><b>${tm(e.at)}</b> ${NM[e.kind]||h(e.kind)}${e.detail?': '+h(e.detail):''}</li>`).join('')||'<li class="mut">Nothing yet.</li>'}</ul></div></div>`;
+  d.driver_token?$('cp').onclick=()=>navigator.clipboard.writeText(dl):$('as').onclick=async()=>{const{error}=await db.rpc('fr_dispatch_assign',{p_token:tok,p_phone:$('ph').value});error?$('msg').textContent=error.message:paint()}};
+ await paint();const t=setInterval(()=>{if(!document.activeElement||document.activeElement.id!=='ph')paint()},15000);stop=()=>clearInterval(t)}
+
+async function track(tok){let map,lay;const paint=async()=>{const{data:d}=await db.rpc('fr_track_get',{p_token:tok});
+  if(!d){app.innerHTML='<div class="c">Tracking starts when the driver begins the load.</div>';return}
+  const st={active:'On the way',completed:'Delivered',archived:'Closed'}[d.status];const TX={started:'The truck has started the journey',delay:'Timing may shift. The sender has been told.',issue:'A problem was reported. The sender is looking into it.',completed:'Delivered'};
+  if(!$('map')){app.innerHTML=`<div class="wrap narrow"><h1>Shipment #${h(d.ref)}: ${st}</h1><div class="mut">To ${h(d.destination||'')}</div><div class="card"><div id="map"></div><div class="mut" id="u"></div></div><div class="card"><h2>Updates</h2><ul class="tl" id="up"></ul></div></div>`;map=L.map('map').setView([39,-96],4);tile(map);lay=L.layerGroup().addTo(map)}
+  lay.clearLayers();if(d.last_lat!=null){L.circleMarker([d.last_lat,d.last_lng],{radius:9,color:'#0b5d3b',fillOpacity:.9}).addTo(lay);map.setView([d.last_lat,d.last_lng],9);$('u').textContent='Last updated '+ago(d.last_at)}
+  $('up').innerHTML=(d.events||[]).slice().reverse().map(e=>`<li><b>${tm(e.at)}</b> ${TX[e.kind]}</li>`).join('')};
+ await paint();const t=setInterval(paint,20000);stop=()=>clearInterval(t)}
+</script></body></html>
